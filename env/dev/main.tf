@@ -69,14 +69,15 @@ module "security" {
 }
 
 module "database" {
-  source              = "../../modules/database"
-  project_name        = var.project_name
-  environment         = var.environment
-  location            = var.location
-  resource_group_name = azurerm_resource_group.name.name
-  subnet_ids          = [module.networking.subnet_ids["web"], module.networking.subnet_ids["app"], module.networking.subnet_ids["database"]]
-  db_username_secret  = module.security.db_username_secret
-  db_password_secret  = module.security.db_password_secret
+  source                = "../../modules/database"
+  project_name          = var.project_name
+  environment           = var.environment
+  location              = var.location
+  resource_group_name   = azurerm_resource_group.name.name
+  subnet_ids            = [module.networking.subnet_ids["web"], module.networking.subnet_ids["app"], module.networking.subnet_ids["database"]]
+  db_username_secret    = module.security.db_username_secret
+  db_password_secret    = module.security.db_password_secret
+  mssql_server_location = var.mssql_server_location
 
 }
 

@@ -34,16 +34,6 @@ variable "subnet_prefixes" {
   type        = map(string)
 }
 
-variable "administrator_login" {
-  description = "The administrator login for the SQL server."
-  type        = string
-}
-variable "administrator_password" {
-  description = "The administrator password for the SQL server."
-  type        = string
-  sensitive   = true
-}
-
 # variable "server_name" {
 #     description = "The name of the SQL server."
 #     type        = string
@@ -54,3 +44,7 @@ variable "administrator_password" {
 #     type        = string
 # }
 
+variable "mssql_server_location" {
+  description = "The location for the MSSQL server."
+  type        = string
+}
