@@ -34,17 +34,6 @@ variable "database_name" {
   type        = string
 }
 
-variable "administrator_login" {
-  description = "The administrator login for the SQL server."
-  type        = string
-}
-
-variable "administrator_password" {
-  description = "The administrator password for the SQL server."
-  type        = string
-  sensitive   = true
-}
-
 variable "server_id" {
   description = "The ID of the SQL server to connect to."
   type        = string
@@ -94,6 +83,16 @@ variable "keyvault_name" {
 #     description = "The object ID of the web app's managed identity."
 #     type        = string
 # }
+
+variable "db_username_secret" {
+  description = "The secret ID for the database username."
+  type        = string
+}
+
+variable "db_password_secret" {
+  description = "The secret ID for the database password."
+  type        = string
+}
 
 
 

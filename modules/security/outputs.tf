@@ -1,13 +1,7 @@
-output "app_gateway_id" {
-  value = azurerm_application_gateway.appgw
-}
+
 
 output "nsg_ids" {
   value = [azurerm_network_security_group.web-nsg.id, azurerm_network_security_group.app-nsg.id, azurerm_network_security_group.data-nsg.id]
-}
-
-output "firewall_id" {
-  value = azurerm_web_application_firewall_policy.webafw.id
 }
 
 
@@ -25,4 +19,12 @@ output "firewall_id" {
 
 output "keyvault_name" {
   value = azurerm_key_vault.kv.name
+}
+
+
+output "db_username_secret" {
+  value = azurerm_key_vault_secret.mssql_database_username.value
+}
+output "db_password_secret" {
+  value = azurerm_key_vault_secret.mssql_database_password.value
 }
