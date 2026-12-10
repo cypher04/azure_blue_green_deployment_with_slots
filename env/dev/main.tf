@@ -32,8 +32,9 @@ module "compute" {
   keyvault_name                       = module.security.keyvault_name
   user_assigned_identity_principal_id = azurerm_user_assigned_identity.uai.principal_id
   # user_assigned_identity_object_id = azurerm_user_assigned_identity.uai.object_id
-  user_assigned_identity_tenant_id = azurerm_user_assigned_identity.uai.tenant_id
+  user_assigned_identity_tenant_id    = azurerm_user_assigned_identity.uai.tenant_id
   # webapp_object_id = module.compute.webapp_object_id
+  key_vault_id                         = module.security.keyvault_id
 
 }
 
