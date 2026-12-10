@@ -173,3 +173,63 @@ resource "azurerm_private_dns_zone_virtual_network_link" "webapp_dns_zone_link" 
   private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
 
 }
+
+// private endpoint and dns zone for app service
+
+resource "azurerm_private_endpoint" "pe-appservice" {
+  name                = "${var.project_name}-pe-appservice-${var.environment}"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.name.name
+  subnet_id           = module.networking.subnet_ids["app"]
+
+  private_service_connection {
+    name                           = "${var.project_name}-psc-appservice-${var.environment}"
+    is_manual_connection           = false
+    private_connection_resource_id = module.compute.appservice_id
+    subresource_names              = ["sites"]
+  }
+
+  private_dns_zone_group {
+    name                 = "${var.project_name}-pdz-appservice-${var.environment}"
+    private_dns_zone_ids = [azurerm_private_dns_zone.webapp_private_dns_zone.id]
+  }
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "appservice_dns_zone_link" {
+  name                  = "${var.project_name}-dns-link-appservice-${var.environment}"
+  virtual_network_id    = module.networking.vnet_id
+  private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
+
+}
+
+// private endpoint and dns zone for key vault
+resource "azurerm_private_dns_zone" "keyvault_private_dns_zone" {
+  name                = "privatelink.vaultcore.azure.net"
+  resource_group_name = azurerm_resource_group.name.name
+
+}
+
+resource "azurerm_private_endpoint" "pe-keyvault" {
+  name                = "${var.project_name}-pe-keyvault-${var.environment}"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.name.name
+  subnet_id           = module.networking.subnet_ids["app"]
+
+  private_service_connection {
+    name                           = "${var.project_name}-psc-keyvault-${var.environment}"
+    is_manual_connection           = false
+    private_connection_resource_id = module.compute.keyvault_id
+    subresource_names              = ["vault"]
+  }
+
+  private_dns_zone_group {
+    name                 = "${var.project_name}-pdz-keyvault-${var.environment}"
+    private_dns_zone_ids = [azurerm_private_dns_zone.keyvault_private_dns_zone.id]
+  }
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "keyvault_dns_zone_link" {
+  name                  = "${var.project_name}-dns-link-keyvault-${var.environment}"
+  virtual_network_id    = module.networking.vnet_id
+  private_dns_zone_id   = azurerm_private_dns_zone.keyvault_private_dns_zone.id
+}
