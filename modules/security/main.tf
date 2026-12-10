@@ -152,6 +152,7 @@ resource "azurerm_key_vault" "kv" {
   soft_delete_retention_days  = 7
   purge_protection_enabled    = true
   sku_name                    = "standard"
+  rbac_authorization_enabled  = true
   access_policy {
     tenant_id = var.user_assigned_identity_tenant_id
     object_id = var.user_assigned_identity_principal_id

@@ -128,9 +128,8 @@ resource "azurerm_private_endpoint" "pe-sql" {
 
 resource "azurerm_private_dns_zone_virtual_network_link" "sql_dns_zone_link" {
   name                  = "${var.project_name}-dns-link-sql-${var.environment}"
-  resource_group_name   = azurerm_resource_group.name.name
-  private_dns_zone_name = azurerm_private_dns_zone.sql_private_dns_zone.name
   virtual_network_id    = module.networking.vnet_id
+  private_dns_zone_id    = azurerm_private_dns_zone.sql_private_dns_zone.id
 
 }
 
@@ -170,8 +169,7 @@ resource "azurerm_private_endpoint" "pe-webapp" {
 
 resource "azurerm_private_dns_zone_virtual_network_link" "webapp_dns_zone_link" {
   name                  = "${var.project_name}-dns-link-webapp-${var.environment}"
-  resource_group_name   = azurerm_resource_group.name.name
-  private_dns_zone_name = azurerm_private_dns_zone.webapp_private_dns_zone.name
   virtual_network_id    = module.networking.vnet_id
+  private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
 
 }
