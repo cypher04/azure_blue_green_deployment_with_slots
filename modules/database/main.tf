@@ -6,7 +6,8 @@ resource "azurerm_mssql_server" "mssqlsrv" {
   administrator_login          = var.db_username_secret
   administrator_login_password = var.db_password_secret
   # minimum_tls_version = "1.2"
-  public_network_access_enabled = true
+  public_network_access_enabled = false
+
 
 
   identity {
