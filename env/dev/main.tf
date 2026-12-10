@@ -185,7 +185,7 @@ resource "azurerm_private_endpoint" "pe-appservice" {
   private_service_connection {
     name                           = "${var.project_name}-psc-appservice-${var.environment}"
     is_manual_connection           = false
-    private_connection_resource_id = module.compute.appservice_id
+    private_connection_resource_id = module.compute.service_plan_id
     subresource_names              = ["sites"]
   }
 
@@ -218,7 +218,7 @@ resource "azurerm_private_endpoint" "pe-keyvault" {
   private_service_connection {
     name                           = "${var.project_name}-psc-keyvault-${var.environment}"
     is_manual_connection           = false
-    private_connection_resource_id = module.compute.keyvault_id
+    private_connection_resource_id = module.security.keyvault_id
     subresource_names              = ["vault"]
   }
 
