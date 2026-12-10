@@ -21,6 +21,9 @@ output "keyvault_name" {
   value = azurerm_key_vault.kv.name
 }
 
+output "keyvault_id" {
+  value = azurerm_key_vault.kv.id
+}
 
 output "db_username_secret" {
   value = azurerm_key_vault_secret.mssql_database_username.value
