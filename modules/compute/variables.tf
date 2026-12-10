@@ -62,6 +62,7 @@ variable "user_assigned_identity_principal_id" {
 
 variable "keyvault_name" {
   description = "The name of the Key Vault to retrieve secrets from."
+  type        = string
 }
 
 # variable "user_assigned_identity_object_id" {
@@ -91,6 +92,11 @@ variable "db_username_secret" {
 
 variable "db_password_secret" {
   description = "The secret ID for the database password."
+  type        = string
+}
+
+variable "key_vault_id" {
+  description = "The ID of the Key Vault to retrieve secrets from."
   type        = string
 }
 
