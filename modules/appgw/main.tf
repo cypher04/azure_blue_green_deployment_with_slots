@@ -28,7 +28,7 @@ resource "azurerm_application_gateway" "appgw" {
 
   gateway_ip_configuration {
     name      = "appgw-ip-config"
-    subnet_id = var.subnet_ids["appgw"]
+    subnet_id = var.subnet_ids["web"]
   }
   frontend_port {
     name = "frontendPort"
