@@ -167,14 +167,23 @@ resource "azurerm_private_endpoint" "pe-webapp" {
   }
 }
 
-resource "azurerm_private_dns_zone_virtual_network_link" "webapp_dns_zone_link" {
-  name                  = "${var.project_name}-dns-link-webapp-${var.environment}"
-  virtual_network_id    = module.networking.vnet_id
-  private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
+# resource "azurerm_private_dns_zone_virtual_network_link" "webapp_dns_zone_link" {
+#   name                  = "${var.project_name}-dns-link-webapp-${var.environment}"
+#   virtual_network_id    = module.networking.vnet_id
+#   private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
 
-}
+# }
+
+
+
 
 // private endpoint and dns zone for app service
+
+resource "azurerm_private_dns_zone" "appservice_private_dns_zone" {
+  name                = "privatelink.azurewebsites.net"
+  resource_group_name = azurerm_resource_group.name.name
+
+}
 
 resource "azurerm_private_endpoint" "pe-appservice" {
   name                = "${var.project_name}-pe-appservice-${var.environment}"
@@ -191,16 +200,19 @@ resource "azurerm_private_endpoint" "pe-appservice" {
 
   private_dns_zone_group {
     name                 = "${var.project_name}-pdz-appservice-${var.environment}"
-    private_dns_zone_ids = [azurerm_private_dns_zone.webapp_private_dns_zone.id]
+    private_dns_zone_ids = [azurerm_private_dns_zone.appservice_private_dns_zone.id]
   }
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "appservice_dns_zone_link" {
   name                  = "${var.project_name}-dns-link-appservice-${var.environment}"
   virtual_network_id    = module.networking.vnet_id
-  private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
+  private_dns_zone_id    = azurerm_private_dns_zone.appservice_private_dns_zone.id
 
 }
+
+
+
 
 // private endpoint and dns zone for key vault
 resource "azurerm_private_dns_zone" "keyvault_private_dns_zone" {
@@ -213,7 +225,7 @@ resource "azurerm_private_endpoint" "pe-keyvault" {
   name                = "${var.project_name}-pe-keyvault-${var.environment}"
   location            = var.location
   resource_group_name = azurerm_resource_group.name.name
-  subnet_id           = module.networking.subnet_ids["app"]
+  subnet_id           = module.networking.subnet_ids["database"]
 
   private_service_connection {
     name                           = "${var.project_name}-psc-keyvault-${var.environment}"
