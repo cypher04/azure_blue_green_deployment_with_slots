@@ -58,11 +58,12 @@ variable "user_assigned_identity_principal_id" {
   type        = string
 }
 
-# variable "user_assigned_identity_object_id" {
-#     description = "The object ID of the user assigned identity."
-#     type        = string
-# }
 
+
+variable "server_id" {
+  description = "The ID of the SQL server."
+  type        = string
+}
 
 # variable "webapp_tenant_id" {
 #     description = "The tenant ID of the web app's managed identity."
