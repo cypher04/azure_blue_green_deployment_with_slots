@@ -5,7 +5,7 @@ data "azurerm_client_config" "current" {
 // web Network Security Group
 
 resource "azurerm_network_security_group" "web-nsg" {
-  name                = "${var.project_name}-nsg-${var.environment}"
+  name                = "${var.project_name}-nsg-${var.environment}-web"
   location            = var.location
   resource_group_name = var.resource_group
 }
@@ -82,7 +82,7 @@ resource "azurerm_network_security_rule" "allow_https_outbound_app" {
 
 // database Network Security Group
 resource "azurerm_network_security_group" "data-nsg" {
-  name                = "${var.project_name}-nsg-${var.environment}"
+  name                = "${var.project_name}-nsg-${var.environment}-data"
   location            = var.location
   resource_group_name = var.resource_group
 }
@@ -115,15 +115,6 @@ resource "azurerm_network_security_rule" "allow_https_inbound_data" {
 #     network_security_group_name = azurerm_network_security_group.data-nsg.name
 # }
 
-
-
-
-
-
-
-
-
-
 # // Associate NSG to Subnets
 resource "azurerm_subnet_network_security_group_association" "web_nsg_association" {
   subnet_id                 = var.subnet_ids[0]
@@ -144,69 +135,74 @@ resource "azurerm_subnet_network_security_group_association" "data_nsg_associati
 
 // create key vault for app service to access database credentials
 resource "azurerm_key_vault" "kv" {
-  name                        = "${var.project_name}-${var.environment}-kvbg"
+  name                        = "${var.project_name}-${var.environment}-${random_string.name_for_kv.result}"
   location                    = var.location
   resource_group_name         = var.resource_group
   tenant_id                   = var.user_assigned_identity_tenant_id
   enabled_for_disk_encryption = true
   soft_delete_retention_days  = 7
-  purge_protection_enabled    = true
+  purge_protection_enabled    = false
   sku_name                    = "standard"
   rbac_authorization_enabled  = true
-  access_policy {
-    tenant_id = var.user_assigned_identity_tenant_id
-    object_id = var.user_assigned_identity_principal_id
-
-    key_permissions = [
-      "Get",
-      "List",
-      # "Set",
-      # "Delete"
-    ]
-
-    secret_permissions = [
-      "Get",
-      "List",
-      "Set",
-      "Delete",
-      "Purge",
-      "Recover"
-
-    ]
-
-    storage_permissions = [
-      "Get",
-      "List",
-      "Set",
-      "Delete"
-    ]
-  }
-
-  access_policy {
-    tenant_id = data.azurerm_client_config.current.tenant_id
-    object_id = data.azurerm_client_config.current.object_id
-
-    secret_permissions = [
-      "Get",
-      "List",
-      "Set",
-      "Delete",
-      "Purge",
-      "Recover"
-    ]
-  }
+  
 }
 
+#######################################################
+## role assignment for app service to access key vault
+#######################################################
+resource "azurerm_role_assignment" "appservice_keyvault_access_2" {
+  scope                = azurerm_key_vault.kv.id
+  role_definition_name = "Key Vault Secrets Officer"
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
+// role assignment for app service to access mssql server
+resource "azurerm_role_assignment" "appservice_mssql_access" {
+  scope                = var.server_id
+  role_definition_name = "Contributor"
+  principal_id         = var.user_assigned_identity_principal_id
+}
+
+resource "azurerm_role_assignment" "appservice_keyvault_access" {
+  scope                = azurerm_key_vault.kv.id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = var.user_assigned_identity_principal_id
+}
+
+
+#######################################################
+## create secrets
+#######################################################
 resource "azurerm_key_vault_secret" "mssql_database_name" {
   name         = "mssql-database-name"
   value        = var.database_name
   key_vault_id = azurerm_key_vault.kv.id
+  depends_on = [time_sleep.wait_60_seconds]
 }
 
 resource "azurerm_key_vault_secret" "mssql_server_name" {
   name         = "mssql-server-name"
   value        = var.server_name
   key_vault_id = azurerm_key_vault.kv.id
+  depends_on = [time_sleep.wait_60_seconds]
+}
+
+resource "azurerm_key_vault_secret" "mssql_database_username" {
+  name         = "mssql-database-username"
+  value        = random_password.db_username.result
+  key_vault_id = azurerm_key_vault.kv.id
+  depends_on = [time_sleep.wait_60_seconds]
+}
+
+resource "azurerm_key_vault_secret" "mssql_database_password" {
+  name         = "mssql-database-password"
+  value        = random_password.db_password.result
+  key_vault_id = azurerm_key_vault.kv.id
+  depends_on = [time_sleep.wait_60_seconds]
+}
+resource "time_sleep" "wait_60_seconds" {
+  create_duration = "60s"
+  depends_on = [azurerm_role_assignment.appservice_keyvault_access_2]
 }
 
 // random password for database
@@ -221,12 +217,6 @@ resource "random_password" "db_password" {
 
 }
 
-resource "azurerm_key_vault_secret" "mssql_database_password" {
-  name         = "mssql-database-password"
-  value        = random_password.db_password.result
-  key_vault_id = azurerm_key_vault.kv.id
-}
-
 // random username for database
 resource "random_password" "db_username" {
   length  = 8
@@ -236,11 +226,14 @@ resource "random_password" "db_username" {
   min_special = 0
 }
 
-resource "azurerm_key_vault_secret" "mssql_database_username" {
-  name         = "mssql-database-username"
-  value        = random_password.db_username.result
-  key_vault_id = azurerm_key_vault.kv.id
+resource "random_string" "name_for_kv" {
+  length  = 8
+  upper   = false
+  lower   = true
+  special = false
 }
+
+
 
 
 
