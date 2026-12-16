@@ -66,6 +66,7 @@ module "security" {
   # user_assigned_identity_object_id = azurerm_user_assigned_identity.uai.object_id
   user_assigned_identity_tenant_id    = azurerm_user_assigned_identity.uai.tenant_id
   # webapp_object_id = module.compute.webapp_object_id
+  server_id                           = module.database.server_id
 
 }
 
