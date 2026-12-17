@@ -1,11 +1,14 @@
 
 
 resource "azurerm_service_plan" "serveplan" {
-  name                = "${var.project_name}-asp-${var.environment}"
-  location            = var.location
-  resource_group_name = var.resource_group
-  os_type             = "Linux"
-  sku_name            = "P1v2"
+  name                        = "${var.project_name}-asp-${var.environment}"
+  location                    = var.location
+  resource_group_name         = var.resource_group
+  os_type                     = "Linux"
+  sku_name                    = "P1v2"
+  worker_count                = 3
+  per_site_scaling_enabled    = true
+  zone_balancing_enabled      = true
 }
 resource "azurerm_linux_web_app" "webapp-prod" {
   name                            = "${var.project_name}-webapp-prod-${var.environment}"
