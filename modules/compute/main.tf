@@ -5,10 +5,10 @@ resource "azurerm_service_plan" "serveplan" {
   location                 = var.location
   resource_group_name      = var.resource_group
   os_type                  = "Linux"
-  sku_name                 = "P1v2"
-  worker_count             = 3
+  sku_name                 = "S1"
+  worker_count             = 2
   per_site_scaling_enabled = true
-  zone_balancing_enabled   = true
+  # zone_balancing_enabled   = true
 }
 resource "azurerm_linux_web_app" "webapp-prod" {
   name                            = "${var.project_name}-webapp-prod-${var.environment}"
