@@ -144,7 +144,7 @@ resource "azurerm_key_vault" "kv" {
   purge_protection_enabled    = false
   sku_name                    = "standard"
   rbac_authorization_enabled  = true
-  
+
 }
 
 #######################################################
@@ -177,52 +177,52 @@ resource "azurerm_key_vault_secret" "mssql_database_name" {
   name         = "mssql-database-name"
   value        = var.database_name
   key_vault_id = azurerm_key_vault.kv.id
-  depends_on = [time_sleep.wait_60_seconds]
+  depends_on   = [time_sleep.wait_60_seconds]
 }
 
 resource "azurerm_key_vault_secret" "mssql_server_name" {
   name         = "mssql-server-name"
   value        = var.server_name
   key_vault_id = azurerm_key_vault.kv.id
-  depends_on = [time_sleep.wait_60_seconds]
+  depends_on   = [time_sleep.wait_60_seconds]
 }
 
 resource "azurerm_key_vault_secret" "mssql_database_username" {
   name         = "mssql-database-username"
   value        = random_password.db_username.result
   key_vault_id = azurerm_key_vault.kv.id
-  depends_on = [time_sleep.wait_60_seconds]
+  depends_on   = [time_sleep.wait_60_seconds]
 }
 
 resource "azurerm_key_vault_secret" "mssql_database_password" {
   name         = "mssql-database-password"
   value        = random_password.db_password.result
   key_vault_id = azurerm_key_vault.kv.id
-  depends_on = [time_sleep.wait_60_seconds]
+  depends_on   = [time_sleep.wait_60_seconds]
 }
 resource "time_sleep" "wait_60_seconds" {
   create_duration = "60s"
-  depends_on = [azurerm_role_assignment.appservice_keyvault_access_2]
+  depends_on      = [azurerm_role_assignment.appservice_keyvault_access_2]
 }
 
 // random password for database
 resource "random_password" "db_password" {
-  length  = 20
-  special = true
-  min_upper = 3
-  min_lower = 1
-  min_numeric = 2
-  min_special = 3
+  length           = 20
+  special          = true
+  min_upper        = 3
+  min_lower        = 1
+  min_numeric      = 2
+  min_special      = 3
   override_special = "!#$%&*()-_=+[]{}<>:?"
 
 }
 
 // random username for database
 resource "random_password" "db_username" {
-  length  = 8
-  special = false
-  min_upper = 1
-  min_lower = 1
+  length      = 8
+  special     = false
+  min_upper   = 1
+  min_lower   = 1
   min_special = 0
 }
 

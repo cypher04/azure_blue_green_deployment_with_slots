@@ -1,14 +1,14 @@
 
 
 resource "azurerm_service_plan" "serveplan" {
-  name                        = "${var.project_name}-asp-${var.environment}"
-  location                    = var.location
-  resource_group_name         = var.resource_group
-  os_type                     = "Linux"
-  sku_name                    = "P1v2"
-  worker_count                = 3
-  per_site_scaling_enabled    = true
-  zone_balancing_enabled      = true
+  name                     = "${var.project_name}-asp-${var.environment}"
+  location                 = var.location
+  resource_group_name      = var.resource_group
+  os_type                  = "Linux"
+  sku_name                 = "P1v2"
+  worker_count             = 3
+  per_site_scaling_enabled = true
+  zone_balancing_enabled   = true
 }
 resource "azurerm_linux_web_app" "webapp-prod" {
   name                            = "${var.project_name}-webapp-prod-${var.environment}"
@@ -33,10 +33,10 @@ resource "azurerm_linux_web_app" "webapp-prod" {
     application_stack {
       node_version = "24-lts"
     }
-    health_check_path = "/health"
+    health_check_path                 = "/health"
     health_check_eviction_time_in_min = 10
-    vnet_route_all_enabled = "1"
-    always_on = true
+    vnet_route_all_enabled            = "1"
+    always_on                         = true
   }
 
   app_settings = {
@@ -69,10 +69,10 @@ resource "azurerm_linux_web_app_slot" "blue" {
     application_stack {
       node_version = "24-lts"
     }
-    health_check_path = "/health"
+    health_check_path                 = "/health"
     health_check_eviction_time_in_min = 10
-    vnet_route_all_enabled = "1"
-    always_on = true
+    vnet_route_all_enabled            = "1"
+    always_on                         = true
 
   }
 
@@ -83,7 +83,7 @@ resource "azurerm_linux_web_app_slot" "blue" {
     "WEBSITES_PORT"                       = "3000"
     "SCM_DO_BUILD_DURING_DEPLOYMENT"      = "true"
   }
-  
+
 }
 resource "azurerm_app_service_virtual_network_swift_connection" "asvnet-conn-webapp" {
   app_service_id = azurerm_linux_web_app.webapp-prod.id
