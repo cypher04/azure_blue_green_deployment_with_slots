@@ -50,7 +50,7 @@ resource "azurerm_application_gateway" "appgw" {
     cookie_based_affinity               = "Disabled"
     port                                = 80
     protocol                            = "Http"
-    pick_host_name_from_backend_address = false
+    pick_host_name_from_backend_address = true
     probe_name                          = "appgw-health-probe"
   }
 
@@ -73,8 +73,7 @@ resource "azurerm_application_gateway" "appgw" {
   probe {
     name                                      = "appgw-health-probe"
     protocol                                  = "Http"
-    host                                      = "localhost"
-    path                                      = "/"
+    path                                      = "/health"
     interval                                  = 30
     timeout                                   = 30
     unhealthy_threshold                       = 3
