@@ -1,0 +1,276 @@
+{
+  "name": "Blue/Green Deployment with App Service Slots",
+  "slug": "blue-green-deployment",
+  "summary": "Zero-downtime releases on Azure App Service: a production app and a staging slot behind a WAF, with instant rollback by swapping back.",
+  "category": "Release engineering",
+  "problem": "Releasing a web app by overwriting production means downtime and a slow, risky rollback. Releases need to be tested on the real platform first and switched over in seconds.",
+  "stack": [
+    "Terraform",
+    "Azure",
+    "Node.js",
+    "Express"
+  ],
+  "services": [
+    "Azure App Service",
+    "Deployment slots",
+    "Application Gateway WAF v2",
+    "Azure SQL Database",
+    "Private Endpoints",
+    "Key Vault",
+    "Application Insights"
+  ],
+  "flow": [
+    "App Gateway WAF",
+    "App Service slots",
+    "Azure SQL (private)"
+  ],
+  "architecture": {
+    "resource_group": "Resource group · bluegreen-rg-dev",
+    "zone": "bluegreen-vnet-dev · 10.0.0.0/16",
+    "services": "Outside the VNet",
+    "edge": [
+      {
+        "id": "appgw",
+        "name": "Application Gateway WAF v2",
+        "detail": "OWASP 3.2 · Prevention · autoscale 1–5",
+        "kind": "edge",
+        "icon": "gateway",
+        "resource": "azurerm_application_gateway",
+        "what": "Takes HTTP on port 80 at a static public IP and forwards it to the production web app. A WAF policy inspects every request first.",
+        "why": "Puts a WAF in Prevention mode in front of the production app: OWASP 3.2 managed rules plus two custom IP-match block rules.",
+        "sku": "WAF_v2 · autoscale 1 to 5 instances",
+        "network": "Static public IP; own subnet 10.0.4.0/24; HTTP listener on port 80",
+        "identity": "User-assigned managed identity"
+      },
+      {
+        "id": "users",
+        "name": "Users",
+        "detail": "HTTP · static public IP",
+        "kind": "edge",
+        "icon": "user",
+        "what": "People using the Express app: a page that shows the database connection status and a CRUD API for items.",
+        "why": "Requests to the gateway's static public IP are checked by the WAF before they reach the app."
+      }
+    ],
+    "groups": [
+      {
+        "label": "web subnet · 10.0.1.0/24",
+        "nodes": [
+          {
+            "id": "pe-web",
+            "name": "pe · Web app",
+            "detail": "sites · private DNS zone",
+            "kind": "data",
+            "icon": "private-endpoint",
+            "resource": "azurerm_private_endpoint",
+            "what": "Private endpoint for the production web app, with the privatelink.azurewebsites.net DNS zone linked to the VNet.",
+            "why": "Inside the VNet the web app's name resolves to this private address.",
+            "network": "Web subnet 10.0.1.0/24; NSG allows 443 and 65200-65535 from GatewayManager"
+          }
+        ]
+      },
+      {
+        "label": "app subnet · 10.0.2.0/24",
+        "note": "⇄ swap staging into production",
+        "nodes": [
+          {
+            "id": "web",
+            "name": "Azure App Service",
+            "detail": "Production · Node 24 LTS",
+            "kind": "app",
+            "icon": "app",
+            "resource": "azurerm_linux_web_app",
+            "what": "Runs the Express app on port 3000, always on, with an App Service health check on /health. Terraform builds its DATABASE_URL from the server, database and generated SQL login.",
+            "why": "The gateway's backend pool is this production hostname, so a swap changes what the gateway serves without touching the gateway.",
+            "sku": "S1 Linux plan · 2 workers, shared with the staging slot",
+            "network": "VNet-integrated into the app subnet with all outbound traffic routed through the VNet; private endpoint in the web subnet",
+            "identity": "User-assigned managed identity, also used for Key Vault references"
+          },
+          {
+            "id": "blue",
+            "name": "Staging slot",
+            "detail": "blue · own hostname",
+            "kind": "app",
+            "icon": "app-idle",
+            "resource": "azurerm_linux_web_app_slot",
+            "what": "Deployment slot with its own hostname and settings, Node 24 LTS and the same /health check. A new build is zip-deployed here and checked before it goes live.",
+            "why": "Swapping it with production is the release and swapping back is the rollback. SLOT_NAME is a sticky setting, so each slot keeps its own.",
+            "network": "VNet-integrated into the app subnet",
+            "identity": "User-assigned managed identity"
+          }
+        ]
+      },
+      {
+        "label": "database subnet · 10.0.3.0/24",
+        "nodes": [
+          {
+            "id": "pe-sql",
+            "name": "pe · SQL Server",
+            "detail": "sqlServer · private DNS zone",
+            "kind": "data",
+            "icon": "private-endpoint",
+            "resource": "azurerm_private_endpoint",
+            "what": "Private endpoint for SQL Server, with the privatelink.database.windows.net DNS zone linked to the VNet.",
+            "why": "SQL Server has public network access turned off, so this private endpoint is the only way in.",
+            "network": "NSG allows TCP 1433 only from the app subnet"
+          },
+          {
+            "id": "pe-kv",
+            "name": "pe · Key Vault",
+            "detail": "vault · private DNS zone",
+            "kind": "data",
+            "icon": "private-endpoint",
+            "resource": "azurerm_private_endpoint",
+            "what": "Private endpoint for Key Vault, with the privatelink.vaultcore.azure.net DNS zone linked to the VNet.",
+            "why": "Inside the VNet the vault's name resolves to this private address.",
+            "network": "Database subnet 10.0.3.0/24"
+          }
+        ]
+      },
+      {
+        "outside_vnet": true,
+        "nodes": [
+          {
+            "id": "sql",
+            "name": "Azure SQL Database",
+            "detail": "S0 · 10 GB",
+            "kind": "data",
+            "icon": "database",
+            "resource": "azurerm_mssql_server",
+            "what": "SQL Server 12.0 with one S0 database that holds the app's items table. The app creates the table on first start.",
+            "why": "Deployed to its own region (mssql_server_location), so the stack can avoid SQL quota limits in the main region.",
+            "sku": "S0 · 10 GB · SQL Server 12.0",
+            "network": "Private endpoint in the database subnet; public network access off",
+            "identity": "System-assigned identity; SQL admin login generated by Terraform"
+          },
+          {
+            "id": "kv",
+            "name": "Azure Key Vault",
+            "detail": "4 secrets",
+            "kind": "data",
+            "icon": "key",
+            "resource": "azurerm_key_vault",
+            "what": "Holds the SQL Server name, the database name, and the SQL admin username and password that Terraform generates with random_password.",
+            "why": "No passwords live in variable files: you never type the SQL credentials, Terraform creates and stores them.",
+            "sku": "Standard · RBAC only · 7-day soft delete",
+            "network": "Private endpoint in the database subnet (privatelink.vaultcore.azure.net)",
+            "identity": "RBAC: Key Vault Secrets User for the app's identity; Secrets Officer for the Terraform runner"
+          },
+          {
+            "id": "identity",
+            "name": "Managed identity",
+            "detail": "user-assigned",
+            "kind": "data",
+            "icon": "identity",
+            "resource": "azurerm_user_assigned_identity",
+            "what": "One user-assigned identity attached to the web app, its staging slot and the Application Gateway.",
+            "why": "One identity serves both, and the web app uses it for Key Vault references.",
+            "identity": "Key Vault Secrets User on the Key Vault; Contributor on the SQL Server"
+          },
+          {
+            "id": "insights",
+            "name": "Application Insights",
+            "detail": "Log Analytics",
+            "kind": "data",
+            "icon": "monitor",
+            "resource": "azurerm_application_insights",
+            "what": "Workspace-based Application Insights on a Log Analytics workspace (PerGB2018, 30-day retention).",
+            "why": "Telemetry is kept in Log Analytics, with public ingestion and query switched off.",
+            "sku": "Log Analytics PerGB2018 · 30-day retention",
+            "network": "Internet ingestion and query disabled"
+          }
+        ]
+      }
+    ],
+    "flows": [
+      {
+        "from": "users",
+        "to": "appgw",
+        "label": "HTTP :80",
+        "text": "Requests to the gateway's static public IP hit an HTTP listener on port 80. The WAF checks them in Prevention mode against OWASP 3.2 and two custom IP rules."
+      },
+      {
+        "from": "appgw",
+        "to": "web",
+        "label": "backend",
+        "text": "The gateway forwards to the production web app on port 80, using the app's own hostname, gated by a health probe on /health."
+      },
+      {
+        "from": "web",
+        "via": "pe-sql",
+        "to": "sql",
+        "label": "TCP 1433",
+        "text": "The app connects with DATABASE_URL. The private DNS zone resolves SQL Server to its private endpoint, its only way in, and the database NSG allows 1433 only from the app subnet."
+      },
+      {
+        "from": "blue",
+        "to": "web",
+        "label": "swap",
+        "text": "A new build goes to the staging slot and is checked on its own hostname, then swapped with production. Swapping back is the rollback."
+      },
+      {
+        "from": "kv",
+        "to": "sql",
+        "label": "credentials",
+        "text": "Terraform generates the SQL admin login and password, writes both to Key Vault through its RBAC role, and sets them on the server."
+      }
+    ],
+    "selected": "web"
+  },
+  "highlights": [
+    "Production app plus a staging slot, both health-checked on /health",
+    "WAF v2 in Prevention mode with OWASP 3.2 rules in front of the app",
+    "Private endpoints for SQL Server, Key Vault and the web app; SQL Server public access is off",
+    "SQL admin login generated by Terraform and kept in an RBAC-only Key Vault; no passwords in variable files",
+    "Rollback is one swap: the previous build stays in the staging slot",
+    "Two S1 workers with per-site scaling, shared by production and the staging slot"
+  ],
+  "decisions": [
+    {
+      "title": "App Service deployment slots for blue/green",
+      "why": "Each release is validated on its own slot hostname, then swapped in; the old build stays warm for an instant rollback."
+    },
+    {
+      "title": "Azure SQL Database over PostgreSQL",
+      "why": "The Express app uses the mssql driver, and Azure SQL gives a managed S0 database with a private endpoint and private DNS in the same VNet as the slots."
+    },
+    {
+      "title": "Private endpoints for the database, Key Vault and web app",
+      "why": "SQL Server, Key Vault and the web app each get a private endpoint and private DNS zone, SQL Server has public network access turned off, and the web app and its staging slot are VNet-integrated."
+    },
+    {
+      "title": "Generated SQL credentials in Key Vault",
+      "why": "Terraform creates the SQL admin username and password with random_password and stores them as Key Vault secrets, so no passwords live in variable files. The vault uses RBAC only: the app's identity has Key Vault Secrets User."
+    }
+  ],
+  "scalability": "The WAF_v2 Application Gateway autoscales from 1 to 5 instances. Behind it, the App Service plan runs two S1 workers with per-site scaling, shared by production and the staging slot.",
+  "cost_monthly_gbp": 417.32,
+  "facts": [
+    {
+      "label": "Slots",
+      "value": "Production + staging",
+      "note": "Swap to release, swap back to roll back"
+    },
+    {
+      "label": "WAF",
+      "value": "Prevention mode",
+      "note": "OWASP 3.2 rule set"
+    },
+    {
+      "label": "Gateway",
+      "value": "1 to 5 instances",
+      "note": "Autoscaling WAF_v2"
+    },
+    {
+      "label": "App Service",
+      "value": "2 workers",
+      "note": "S1 plan, per-site scaling"
+    }
+  ],
+  "code": {
+    "host": "github",
+    "url": "https://github.com/cypher04/azure_blue_green_deployment_with_slots",
+    "public": true
+  },
+  "status": "Shipped"
+}
