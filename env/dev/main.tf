@@ -32,9 +32,9 @@ module "compute" {
   keyvault_name                       = module.security.keyvault_name
   user_assigned_identity_principal_id = azurerm_user_assigned_identity.uai.principal_id
   # user_assigned_identity_object_id = azurerm_user_assigned_identity.uai.object_id
-  user_assigned_identity_tenant_id    = azurerm_user_assigned_identity.uai.tenant_id
+  user_assigned_identity_tenant_id = azurerm_user_assigned_identity.uai.tenant_id
   # webapp_object_id = module.compute.webapp_object_id
-  key_vault_id                         = module.security.keyvault_id
+  key_vault_id = module.security.keyvault_id
 
 }
 
@@ -64,9 +64,9 @@ module "security" {
   user_assigned_identity_id           = azurerm_user_assigned_identity.uai.id
   user_assigned_identity_principal_id = azurerm_user_assigned_identity.uai.principal_id
   # user_assigned_identity_object_id = azurerm_user_assigned_identity.uai.object_id
-  user_assigned_identity_tenant_id    = azurerm_user_assigned_identity.uai.tenant_id
+  user_assigned_identity_tenant_id = azurerm_user_assigned_identity.uai.tenant_id
   # webapp_object_id = module.compute.webapp_object_id
-  server_id                           = module.database.server_id
+  server_id = module.database.server_id
 
 }
 
@@ -128,9 +128,9 @@ resource "azurerm_private_endpoint" "pe-sql" {
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "sql_dns_zone_link" {
-  name                  = "${var.project_name}-dns-link-sql-${var.environment}"
-  virtual_network_id    = module.networking.vnet_id
-  private_dns_zone_id    = azurerm_private_dns_zone.sql_private_dns_zone.id
+  name                = "${var.project_name}-dns-link-sql-${var.environment}"
+  virtual_network_id  = module.networking.vnet_id
+  private_dns_zone_id = azurerm_private_dns_zone.sql_private_dns_zone.id
 
 }
 
@@ -143,11 +143,11 @@ resource "azurerm_private_dns_zone" "sql_private_dns_zone" {
 
 // create a private endpoint and dns zone for the web app
 
-    resource "azurerm_private_dns_zone" "webapp_private_dns_zone" {
-      name                = "privatelink.azurewebsites.net"
-      resource_group_name = azurerm_resource_group.name.name
+resource "azurerm_private_dns_zone" "webapp_private_dns_zone" {
+  name                = "privatelink.azurewebsites.net"
+  resource_group_name = azurerm_resource_group.name.name
 
-    }
+}
 
 resource "azurerm_private_endpoint" "pe-webapp" {
   name                = "${var.project_name}-pe-webapp-${var.environment}"
@@ -169,9 +169,9 @@ resource "azurerm_private_endpoint" "pe-webapp" {
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "webapp_dns_zone_link" {
-  name                  = "${var.project_name}-dns-link-webapp-${var.environment}"
-  virtual_network_id    = module.networking.vnet_id
-  private_dns_zone_id    = azurerm_private_dns_zone.webapp_private_dns_zone.id
+  name                = "${var.project_name}-dns-link-webapp-${var.environment}"
+  virtual_network_id  = module.networking.vnet_id
+  private_dns_zone_id = azurerm_private_dns_zone.webapp_private_dns_zone.id
 
 }
 
@@ -242,7 +242,7 @@ resource "azurerm_private_endpoint" "pe-keyvault" {
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "keyvault_dns_zone_link" {
-  name                  = "${var.project_name}-dns-link-keyvault-${var.environment}"
-  virtual_network_id    = module.networking.vnet_id
-  private_dns_zone_id   = azurerm_private_dns_zone.keyvault_private_dns_zone.id
+  name                = "${var.project_name}-dns-link-keyvault-${var.environment}"
+  virtual_network_id  = module.networking.vnet_id
+  private_dns_zone_id = azurerm_private_dns_zone.keyvault_private_dns_zone.id
 }

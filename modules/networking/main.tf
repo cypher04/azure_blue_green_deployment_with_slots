@@ -36,10 +36,10 @@ resource "azurerm_subnet" "app" {
   resource_group_name  = var.resource_group
   virtual_network_name = azurerm_virtual_network.vnet.name
   address_prefixes     = [var.subnet_prefixes["app"]]
-  service_endpoint  {
+  service_endpoint {
     service = "Microsoft.KeyVault"
   }
-  service_endpoint  {
+  service_endpoint {
     service = "Microsoft.Sql"
   }
   delegation {
