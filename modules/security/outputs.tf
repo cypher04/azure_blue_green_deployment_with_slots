@@ -31,3 +31,7 @@ output "db_username_secret" {
 output "db_password_secret" {
   value = azurerm_key_vault_secret.mssql_database_password.value
 }
+
+output "key_vault_uri" {
+  value = azurerm_key_vault.kv.vault_uri
+}
