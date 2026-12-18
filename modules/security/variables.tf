@@ -84,13 +84,3 @@ variable "fqdn" {
   description = "The fully qualified domain name of the web app."
   type        = string
 }
-
-variable "db_username_secret" {
-  description = "The secret name for the database username in Key Vault."
-  type        = string
-}
-
-variable "db_password_secret" {
-  description = "The secret name for the database password in Key Vault."
-  type        = string
-}

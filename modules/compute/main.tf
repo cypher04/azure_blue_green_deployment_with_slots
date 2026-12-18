@@ -42,7 +42,7 @@ resource "azurerm_linux_web_app" "webapp-prod" {
   app_settings = {
     "SLOT_NAME"                           = "prod"
     "WEBSITES_ENABLE_APP_SERVICE_STORAGE" = "true"
-    "DATABASE_URL"                        = "Server=${var.server_name}.database.windows.net;Database=${var.database_name};User Id=${var.db_username_secret};Password=${var.db_password_secret};"
+    "DATABASE_URL"                        = "@Microsoft.KeyVault(SecretUri=${var.key_vault_uri}secrets/database-url)"
     "WEBSITES_PORT"                       = "3000"
     "SCM_DO_BUILD_DURING_DEPLOYMENT"      = "true"
   }
@@ -79,7 +79,7 @@ resource "azurerm_linux_web_app_slot" "blue" {
   app_settings = {
     "SLOT_NAME"                           = "blue"
     "WEBSITES_ENABLE_APP_SERVICE_STORAGE" = "true"
-    "DATABASE_URL"                        = "Server=${var.server_name}.database.windows.net;Database=${var.database_name};User Id=${var.db_username_secret};Password=${var.db_password_secret};"
+    "DATABASE_URL"                        = "@Microsoft.KeyVault(SecretUri=${var.key_vault_uri}secrets/database-url)"
     "WEBSITES_PORT"                       = "3000"
     "SCM_DO_BUILD_DURING_DEPLOYMENT"      = "true"
   }

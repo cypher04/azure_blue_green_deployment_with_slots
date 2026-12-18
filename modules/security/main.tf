@@ -203,7 +203,7 @@ resource "azurerm_key_vault_secret" "mssql_database_password" {
 
 resource "azurerm_key_vault_secret" "database_url" {
   name         = "database-url"
-  value        = "Server=${var.server_name}.database.windows.net;Database=${var.database_name};User Id=${var.db_username_secret};Password=${var.db_password_secret};"
+  value        = "Server=${var.server_name}.database.windows.net;Database=${var.database_name};User Id=${azurerm_key_vault_secret.mssql_database_username.value};Password=${azurerm_key_vault_secret.mssql_database_password.value};"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [time_sleep.wait_60_seconds]
 }
