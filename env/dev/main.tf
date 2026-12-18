@@ -35,6 +35,7 @@ module "compute" {
   user_assigned_identity_tenant_id = azurerm_user_assigned_identity.uai.tenant_id
   # webapp_object_id = module.compute.webapp_object_id
   key_vault_id = module.security.keyvault_id
+  key_vault_uri = module.security.key_vault_uri
 
 }
 

@@ -100,6 +100,11 @@ variable "key_vault_id" {
   type        = string
 }
 
+variable "key_vault_uri" {
+  description = "The URI of the Key Vault to retrieve secrets from."
+  type        = string
+}
+
 
 
 
