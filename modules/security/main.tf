@@ -135,15 +135,16 @@ resource "azurerm_subnet_network_security_group_association" "data_nsg_associati
 
 // create key vault for app service to access database credentials
 resource "azurerm_key_vault" "kv" {
-  name                        = "${var.project_name}-${var.environment}-${random_string.name_for_kv.result}"
-  location                    = var.location
-  resource_group_name         = var.resource_group
-  tenant_id                   = var.user_assigned_identity_tenant_id
-  enabled_for_disk_encryption = true
-  soft_delete_retention_days  = 7
-  purge_protection_enabled    = false
-  sku_name                    = "standard"
-  rbac_authorization_enabled  = true
+  name                          = "${var.project_name}-${var.environment}-${random_string.name_for_kv.result}"
+  location                      = var.location
+  resource_group_name           = var.resource_group
+  tenant_id                     = var.user_assigned_identity_tenant_id
+  enabled_for_disk_encryption   = true
+  soft_delete_retention_days    = 7
+  purge_protection_enabled      = false
+  sku_name                      = "standard"
+  rbac_authorization_enabled    = true
+  public_network_access_enabled = false
 
 }
 
