@@ -55,8 +55,9 @@ resource "azurerm_linux_web_app" "webapp-prod" {
 
 
 resource "azurerm_linux_web_app_slot" "blue" {
-  name           = "${var.project_name}-webapp-staging-${var.environment}"
-  app_service_id = azurerm_linux_web_app.webapp-prod.id
+  name                            = "${var.project_name}-webapp-staging-${var.environment}"
+  app_service_id                  = azurerm_linux_web_app.webapp-prod.id
+  key_vault_reference_identity_id = var.user_assigned_identity_id
   # auth_settings {
   #   enabled = true
   #   unauthenticated_client_action = "RedirectToLoginPage"
