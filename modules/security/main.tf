@@ -144,8 +144,14 @@ resource "azurerm_key_vault" "kv" {
   purge_protection_enabled      = false
   sku_name                      = "standard"
   rbac_authorization_enabled    = true
-  public_network_access_enabled = false
+  public_network_access_enabled = true
 
+
+  network_acls {
+    default_action = "Allow"
+    bypass         = "AzureServices"
+    ip_rules       = [var.ip]
+  }
 }
 
 #######################################################

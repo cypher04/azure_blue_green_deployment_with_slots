@@ -48,3 +48,8 @@ variable "mssql_server_location" {
   description = "The location for the MSSQL server."
   type        = string
 }
+
+variable "ip" {
+  description = "The IP address for the deployment."
+  type        = string
+}

@@ -84,3 +84,8 @@ variable "fqdn" {
   description = "The fully qualified domain name of the web app."
   type        = string
 }
+
+variable "ip" {
+  description = "The IP address to allow in the network ACLs."
+  type        = string
+}
