@@ -1,101 +1,93 @@
 # Architecture
 
-Every resource described here is defined in [env/dev/main.tf](env/dev/main.tf) or in one of the five modules it calls. Names use the `dev` values from `terraform.tfvars`: `project_name = "bluegreen"`, `environment = "dev"`, `location = "West Europe"`.
+Every resource described here is defined in [env/dev/main.tf](env/dev/main.tf) or in one of the six modules it calls. Names use the `dev` values: `project_name = "bluegreen"`, `environment = "dev"`.
 
 ## Topology
 
 ```
-                            Internet
-                                │
-                ┌───────────────┴───────────────┐
-                │                               │
-     bluegreen-tm-dev                  bluegreen-dns-dev-<hex>
-     .trafficmanager.net               .westeurope.cloudapp.azure.com
-     (Traffic Manager, Priority)       (Static Public IP)
-                │                               │
-                │                    Application Gateway WAF_v2
-                │                    bluegreen-appgw-dev
-                │                    listener HTTP:80 → backend HTTP:80
-                │                               │
-                │                    backend pool = production
-                │                    web app default hostname
-                │                               │
-     target = blue slot ──────────────────────► │
-                                                │
- ┌──────────────────────────────────────────────┼─────────────────────────┐
- │  VNet  bluegreen-vnet-dev  10.0.0.0/16       │                         │
- │                                              │                         │
- │  appgw subnet 10.0.4.0/24 ───────────────────┘                         │
- │     Application Gateway instances (autoscale 2–5)                      │
- │                                                                        │
- │  web subnet 10.0.1.0/24            [NSG bluegreen-nsg-dev]             │
- │     Private endpoint  bluegreen-pe-webapp-dev  (sites)                 │
- │                                                                        │
- │  app subnet 10.0.2.0/24            [NSG bluegreen-app-nsg-dev]         │
- │     delegation: Microsoft.Web/serverFarms                              │
- │     service endpoints: Microsoft.KeyVault, Microsoft.Sql               │
- │     App Service Plan  bluegreen-asp-dev  (Linux, P1v3)                 │
- │       ├─ bluegreen-webapp-dev             (production)                 │
- │       ├─ bluegreen-webapp-staging-dev     (blue,  active slot)         │
- │       └─ bluegreen-webapp-staging2-dev    (green)                      │
- │     all three swift-integrated into this subnet                        │
- │                                                                        │
- │  database subnet 10.0.3.0/24       [NSG bluegreen-nsg-dev]             │
- │     Private endpoint  bluegreen-pe-sql-dev  (sqlServer)                │
- └────────────────────────────────────────────────────────────────────────┘
+                              Internet
+                                  │
+              bluegreen-dns-dev-<hex>.<region>.cloudapp.azure.com
+                         (static public IP)
+                                  │
+ ┌────────────────────────────────┼─────────────────────────────────────┐
+ │  VNet  bluegreen-vnet-dev  10.0.0.0/16                               │
+ │                                │                                     │
+ │  appgw subnet 10.0.4.0/24      ▼                                     │
+ │     Application Gateway WAF_v2  bluegreen-appgw-dev  (autoscale 1–5) │
+ │     listener HTTP:80 → WAF policy (Prevention) → backend HTTP:80     │
+ │                                │                                     │
+ │  web subnet 10.0.1.0/24        ▼         [NSG bluegreen-nsg-dev-web] │
+ │     Private endpoint  bluegreen-pe-webapp-dev  (sites)               │
+ │                                │                                     │
+ │                                ▼                                     │
+ │     App Service Plan  bluegreen-asp-dev  (Linux, S1, 2 workers)      │
+ │       ├─ bluegreen-webapp-prod-dev        production  SLOT_NAME=prod │
+ │       └─ bluegreen-webapp-staging-dev     blue slot   SLOT_NAME=blue │
+ │                                │                                     │
+ │  app subnet 10.0.2.0/24        │  VNet integration (outbound)        │
+ │     delegation: Microsoft.Web/serverFarms                            │
+ │     service endpoints: Microsoft.KeyVault, Microsoft.Sql             │
+ │     production and blue slot integrated   [NSG bluegreen-app-nsg-dev]│
+ │                                │                                     │
+ │  database subnet 10.0.3.0/24   ▼         [NSG bluegreen-nsg-dev-data]│
+ │     Private endpoint  bluegreen-pe-sql-dev       (sqlServer)         │
+ │     Private endpoint  bluegreen-pe-keyvault-dev  (vault)             │
+ └──────────────────────────────────────────────────────────────────────┘
 
   Private DNS zones linked to the VNet
-    privatelink.azurewebsites.net    ← bluegreen-dns-link-webapp-dev
-    privatelink.database.windows.net ← bluegreen-dns-link-sql-dev
+    privatelink.azurewebsites.net     ← bluegreen-dns-link-webapp-dev
+    privatelink.database.windows.net  ← bluegreen-dns-link-sql-dev
+    privatelink.vaultcore.azure.net   ← bluegreen-dns-link-keyvault-dev
 
-  Outside the VNet
-    bluegreen-mssqlsrv-dev / bluegreen-mssqldb-dev   (S0, 10 GB)
-    bluegreen-dev-kvbg                                (Key Vault)
-    bluegreen-identity-dev                            (User-assigned identity)
+  Platform resources
+    bluegreen-mssqlsrv-dev / bluegreen-mssqldb-dev   (S0, 10 GB, private only)
+    bluegreen-dev-<suffix>                           (Key Vault, RBAC)
+    bluegreen-identity-dev                           (user-assigned identity)
     bluegreen-loganalytics-dev + bluegreen-appinsights-dev
 ```
 
 ## Root module
 
-[env/dev/main.tf](env/dev/main.tf) creates three things directly, then calls the modules and adds the private networking layer.
+[env/dev/main.tf](env/dev/main.tf) creates the shared resources, calls the modules and adds the private networking layer.
 
 | Resource | Detail |
 |---|---|
-| `azurerm_resource_group.name` | `bluegreen-rg-dev` in `West Europe` |
-| `data.azurerm_client_config.current` | Identity running Terraform, used for a Key Vault access policy |
-| `azurerm_user_assigned_identity.uai` | `bluegreen-identity-dev`; its ID, principal ID, and tenant ID are passed to both `compute` and `security` |
+| `azurerm_resource_group.name` | `bluegreen-rg-dev` in `var.location` |
+| `azurerm_user_assigned_identity.uai` | `bluegreen-identity-dev`. Its ID, principal ID and tenant ID are passed to `compute`, `security` and `appgw` |
 
 ### Private endpoints and DNS
 
-| Resource | Subnet | Sub-resource | Zone |
-|---|---|---|---|
-| `azurerm_private_endpoint.pe-sql` | `database` | `sqlServer` | `privatelink.database.windows.net` |
-| `azurerm_private_endpoint.pe-webapp` | `web` | `sites` | `privatelink.azurewebsites.net` |
+| Endpoint | Subnet | Target | Sub-resource | Private DNS zone |
+|---|---|---|---|---|
+| `bluegreen-pe-webapp-dev` | `web` | Production web app | `sites` | `privatelink.azurewebsites.net` |
+| `bluegreen-pe-sql-dev` | `database` | SQL Server | `sqlServer` | `privatelink.database.windows.net` |
+| `bluegreen-pe-keyvault-dev` | `database` | Key Vault | `vault` | `privatelink.vaultcore.azure.net` |
 
-Both zones get an `azurerm_private_dns_zone_virtual_network_link` to `bluegreen-vnet-dev`, so name resolution for the SQL Server and the web app inside the VNet returns the private endpoint addresses.
+Each endpoint registers its address in its zone through a `private_dns_zone_group`. Each zone is linked to `bluegreen-vnet-dev`, so names resolved inside the VNet return the private endpoint addresses.
 
 ### Module wiring
 
 ```
-azurerm_resource_group ──► every module
-azurerm_user_assigned_identity ──► compute, security
+resource group ─────────────► every module
+user-assigned identity ─────► compute, security, appgw
 
-networking ──► subnet_ids, public_ip_id, vnet_id
-     │
-     ├──► compute   (subnet_ids: web, app, database)
-     ├──► security  (subnet_ids: web, app, database, appgw + public_ip_id)
-     └──► database  (subnet_ids: web, app, database)
+networking ─► subnet_ids (map), public_ip_id, vnet_id
+     ├──► compute    subnet IDs: web, app, database
+     ├──► security   subnet IDs: web, app, database, appgw
+     ├──► database   subnet IDs: web, app, database
+     ├──► appgw      subnet_ids map, public_ip_id
+     └──► root       vnet_id for the DNS zone links
 
-database ──► compute  (server_name, database_name, server_id, database_id)
-database ──► security (server_name, database_name)
-compute  ──► security (fqdn — becomes the App Gateway backend pool)
-compute  ──► networking (blue_slot_id, green_slot_id)
-security ──► compute  (keyvault_name)
+security ─► compute   keyvault_name, keyvault_id, key_vault_uri
+security ─► database  generated SQL admin username and password
+database ─► security  server_name, database_name, server_id
+database ─► compute   server_name, database_name, server_id, database_id
+compute  ─► appgw     fqdn (production default hostname)
+compute  ─► root      webapp_id for the web app private endpoint
 
-monitoring — no inter-module inputs beyond name, location, environment, resource group
+monitoring takes only name, location, environment and resource group
 ```
-
-`compute` carries `depends_on = [module.database]` and `security` carries `depends_on = [module.networking]`. The networking module also takes `public_ip_id = module.networking.public_ip_id`, a self-reference that is declared but unused by any resource in the module.
 
 ## Networking module
 
@@ -103,17 +95,15 @@ monitoring — no inter-module inputs beyond name, location, environment, resour
 
 | Resource | Configuration |
 |---|---|
-| `random_id.server` | 4 bytes, `keepers = { azi = 1 }`; supplies the public IP DNS label suffix |
+| `random_id.server` | 4 bytes. Provides the public IP DNS label suffix |
 | `azurerm_virtual_network.vnet` | `bluegreen-vnet-dev`, `10.0.0.0/16` |
-| `azurerm_subnet.web` | `10.0.1.0/24` |
-| `azurerm_subnet.appgw` | `10.0.4.0/24`, holds the Application Gateway |
-| `azurerm_subnet.app` | `10.0.2.0/24`, delegated to `Microsoft.Web/serverFarms` with the `virtualNetworks/subnets/action` action; service endpoints `Microsoft.KeyVault` and `Microsoft.Sql` |
-| `azurerm_subnet.database` | `10.0.3.0/24` |
-| `azurerm_public_ip.pip` | Static, DNS label `bluegreen-dns-dev-<random hex>` |
-| `azurerm_traffic_manager_profile.traman` | `bluegreen-traman-dev`, Enabled, `Priority` routing; DNS relative name `bluegreen-tm-dev`, TTL 100 s; monitor HTTPS:443 on `/`, interval 30 s, timeout 10 s, 3 tolerated failures |
-| `azurerm_traffic_manager_azure_endpoint.tramanend` | `bluegreen-traman-endpoint-dev`, priority 1, `target_resource_id = var.blue_slot_id` |
+| `azurerm_subnet.web` | `bluegreen-subnet-web-dev`, `10.0.1.0/24`. Holds the web app private endpoint |
+| `azurerm_subnet.appgw` | `bluegreen-subnet-appgw-dev`, `10.0.4.0/24`. Dedicated to the Application Gateway |
+| `azurerm_subnet.app` | `bluegreen-subnet-app-dev`, `10.0.2.0/24`. Delegated to `Microsoft.Web/serverFarms`. Service endpoints `Microsoft.KeyVault` and `Microsoft.Sql` |
+| `azurerm_subnet.database` | `bluegreen-subnet-database-dev`, `10.0.3.0/24`. Holds the SQL and Key Vault private endpoints |
+| `azurerm_public_ip.pip` | `bluegreen-pip-dev`, static, DNS label `bluegreen-dns-dev-<hex>` |
 
-Outputs: `subnet_ids` (a map keyed `web`, `app`, `database`, `appgw`), `public_ip_id`, `public_ip`, `vnet_id`.
+Outputs: `subnet_ids` (map keyed `web`, `app`, `database`, `appgw`), `public_ip_id`, `public_ip`, `vnet_id`.
 
 ## Compute module
 
@@ -121,54 +111,60 @@ Outputs: `subnet_ids` (a map keyed `web`, `app`, `database`, `appgw`), `public_i
 
 | Resource | Configuration |
 |---|---|
-| `azurerm_service_plan.serveplan` | `bluegreen-asp-dev`, Linux, `P1v3` |
-| `azurerm_linux_web_app.webapp` | `bluegreen-webapp-dev`; Node `20-lts`; `vnet_route_all_enabled = "1"`; `UserAssigned` identity; `key_vault_reference_identity_id` set to the same identity |
-| `azurerm_linux_web_app_slot.blue` | `bluegreen-webapp-staging-dev`, empty `site_config` |
-| `azurerm_linux_web_app_slot.green` | `bluegreen-webapp-staging2-dev`, empty `site_config` |
-| `azurerm_web_app_active_slot.acive_slot` | `slot_id` = the blue slot |
-| `azurerm_app_service_virtual_network_swift_connection.asvnet-conn-webapp` | Production app → `subnet_ids["1"]` (the `app` subnet) |
+| `azurerm_service_plan.serveplan` | `bluegreen-asp-dev`, Linux, `S1`, 2 workers, per-site scaling enabled |
+| `azurerm_linux_web_app.webapp-prod` | `bluegreen-webapp-prod-dev`, the production site |
+| `azurerm_linux_web_app_slot.blue` | `bluegreen-webapp-staging-dev`, the blue slot of the production app |
+| `azurerm_app_service_virtual_network_swift_connection.asvnet-conn-webapp` | Production app → `app` subnet |
 | `azurerm_app_service_slot_virtual_network_swift_connection.asvnet-conn-blue` | Blue slot → `app` subnet |
-| `azurerm_app_service_slot_virtual_network_swift_connection.asvnet-conn-green` | Green slot → `app` subnet |
-| `azurerm_role_assignment.appservice_mssql_access` | `Contributor` for the managed identity, scoped to `server_id` |
-| `azurerm_role_assignment.appservice_keyvault_access` | `Key Vault Secrets User` for the managed identity, scoped to `server_id` |
 
-App settings on the production app:
+The production app and the blue slot share the same configuration:
 
 | Setting | Value |
 |---|---|
-| `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true` |
-| `DATABASE_URL` | `Server=<server>.database.windows.net;Database=<db>;User Id=<login>;Password=<password>;` |
-| `WEBSITES_PORT` | `3000` |
-| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` |
+| Runtime | Node `24-lts` |
+| Identity | `UserAssigned`, `bluegreen-identity-dev` |
+| `key_vault_reference_identity_id` | `bluegreen-identity-dev`, used to resolve Key Vault references |
+| Health check | `/health`, unhealthy instances evicted after 10 minutes |
+| `always_on` | `true` |
+| `vnet_route_all_enabled` | `true`, so all outbound traffic goes through the VNet |
 
-Neither slot declares its own `app_settings`, so both inherit whatever is present after a swap. `client_certificate_enabled`, `client_certificate_mode`, and the `auth_settings` blocks are commented out on the app and both slots.
+App settings:
 
-Outputs: `service_plan_id`, `app_service_id`, `webapp_id`, `fqdn` (the app's `default_hostname`), `webapp_tenant_id`, `webapp_principal_id`, `blue_slot_id`, `green_slot_id`.
+| Setting | Production | Blue slot |
+|---|---|---|
+| `SLOT_NAME` | `prod` | `blue` |
+| `DATABASE_URL` | `@Microsoft.KeyVault(SecretUri=<vault-uri>secrets/database-url)` | same |
+| `WEBSITES_PORT` | `3000` | `3000` |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` | `true` |
+| `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true` | `true` |
 
-## Security module
+`sticky_settings` marks `SLOT_NAME` as a slot setting, so it stays with its slot when the slots swap. All other settings move with the code.
 
-[modules/security/main.tf](modules/security/main.tf)
+Outputs: `service_plan_id`, `app_service_id`, `webapp_id`, `fqdn` (the production app's default hostname), `webapp_tenant_id`, `webapp_principal_id`, `blue_slot_id`.
 
-### Application Gateway — `bluegreen-appgw-dev`
+## Application Gateway module
+
+[modules/appgw/main.tf](modules/appgw/main.tf)
+
+### Application Gateway: `bluegreen-appgw-dev`
 
 | Setting | Value |
 |---|---|
 | SKU / tier | `WAF_v2` / `WAF_v2` |
 | Identity | `UserAssigned`, `bluegreen-identity-dev` |
-| Autoscale | min 2, max 5 |
-| Gateway IP config | `subnet_ids["3"]` — the `appgw` subnet |
-| Frontend port | 80 |
-| Frontend IP | The static public IP |
-| Backend pool | `fqdns = [var.fqdn]` — the production web app's default hostname |
-| Backend HTTP settings | Port 80, HTTP, cookie affinity disabled, `pick_host_name_from_backend_address = false` |
-| Listener | HTTP on the frontend IP and port |
-| Routing rule | `Basic`, priority 9, listener → backend pool |
-| Probe | HTTP, host `localhost`, path `/`, interval 30 s, timeout 30 s, unhealthy threshold 3 |
+| Autoscale | min 1, max 5 |
+| Gateway IP configuration | `appgw` subnet |
+| Frontend | static public IP, port 80 |
+| Listener | `appgw-http-listener`, HTTP |
+| Routing rule | `appgw-routing-rule`, `Basic`, priority 9 |
+| Backend pool | `appgw-backend-pool`, `fqdns = [production default hostname]` |
+| Backend HTTP settings | Port 80, HTTP, cookie affinity disabled, `pick_host_name_from_backend_address = true` |
+| Health probe | `appgw-health-probe`, HTTP `GET /health`, host name taken from the backend HTTP settings, interval 30 s, timeout 30 s, unhealthy threshold 3 |
 | Firewall policy | `bluegreen-wafpolicy-dev` |
 
-### WAF policy — `bluegreen-wafpolicy-dev`
+### WAF policy: `bluegreen-wafpolicy-dev`
 
-Policy settings: enabled, `Prevention` mode, request body check on, 100 MB file upload limit, 128 KB max request body.
+Policy settings: enabled, `Prevention` mode, request body inspection on, 100 MB file upload limit, 128 KB maximum request body.
 
 Custom rules:
 
@@ -177,40 +173,68 @@ Custom rules:
 | `Rule1` | 1 | `RemoteAddr` IPMatch `192.168.1.0/24`, `10.0.0.0/24` | Block |
 | `Rule2` | 2 | `RemoteAddr` IPMatch `192.168.1.0/24` **and** `RequestHeaders:UserAgent` contains `Windows` | Block |
 
-Managed rules: OWASP 3.2, with a `REQUEST-920-PROTOCOL-ENFORCEMENT` group override setting rule `920300` to `Log` and rule `920440` to `Block`. Two exclusions are declared — request header name `x-company-secret-header` (Equals) and request cookie name ending in `too-tasty`.
+Managed rules: OWASP 3.2, with a `REQUEST-920-PROTOCOL-ENFORCEMENT` override that sets rule `920300` to `Log` and rule `920440` to `Block`. Exclusions: request header name `x-company-secret-header` (Equals) and request cookie names ending in `too-tasty`.
+
+Outputs: `app_gateway_id`, `firewall_id`.
+
+## Security module
+
+[modules/security/main.tf](modules/security/main.tf)
 
 ### Network Security Groups
 
-| Terraform name | Resource name | Associated subnet |
+| Terraform name | Resource name | Subnet |
 |---|---|---|
-| `web-nsg` | `bluegreen-nsg-dev` | `subnet_ids[0]` — `web` |
-| `app-nsg` | `bluegreen-app-nsg-dev` | `subnet_ids[1]` — `app` |
-| `data-nsg` | `bluegreen-nsg-dev` | `subnet_ids[2]` — `database` |
+| `web-nsg` | `bluegreen-nsg-dev-web` | `web` |
+| `app-nsg` | `bluegreen-app-nsg-dev` | `app` |
+| `data-nsg` | `bluegreen-nsg-dev-data` | `database` |
 
 Rules:
 
 | NSG | Rule | Priority | Direction | Port | Source |
 |---|---|---|---|---|---|
-| web | `Allow-https-Inbound-web` | 100 | Inbound | 443 | `*` |
-| web | `Allow-AppGW-Management` | 200 | Inbound | 65200-65535 | `GatewayManager` |
-| app | `Allow-https-Inbound-app` | 100 | Inbound | 443 | `*` |
-| app | `Allow-https-Outbound-app` | 110 | Outbound | 443 | `*` |
-| database | `Allow-https-Inbound-data` | 110 | Inbound | 1433 | `subnet_prefixes["app"]` |
+| web | `Allow-https-Inbound-web` | 100 | Inbound | 443 | Any |
+| web | `Allow-AppGW-Management` | 200 | Inbound | 65200–65535 | `GatewayManager` |
+| app | `Allow-https-Inbound-app` | 100 | Inbound | 443 | Any |
+| app | `Allow-https-Outbound-app` | 110 | Outbound | 443 | Any |
+| database | `Allow-https-Inbound-data` | 110 | Inbound | 1433 | `app` subnet prefix |
 
-A commented-out outbound rule remains in the database NSG block.
+### Key Vault: `bluegreen-dev-<suffix>`
 
-### Key Vault — `bluegreen-dev-kvbg`
+The name ends in an 8-character random lowercase suffix from `random_string.name_for_kv`.
 
-Standard SKU, tenant taken from the user-assigned identity, `enabled_for_disk_encryption = true`, purge protection enabled, 7-day soft-delete retention.
+| Setting | Value |
+|---|---|
+| SKU | Standard |
+| Tenant | Tenant of the user-assigned identity |
+| Authorisation | Azure RBAC (`rbac_authorization_enabled = true`) |
+| Soft delete | 7-day retention, purge protection off |
+| Disk encryption access | Enabled |
+| Network | Public network access on, `network_acls` default action `Deny`, bypass `AzureServices`, IP rule for `var.ip`. Private endpoint in the `database` subnet |
 
-Two access policies:
+Role assignments:
 
-- **Managed identity** — keys `Get`/`List`; secrets `Get`, `List`, `Set`, `Delete`, `Purge`, `Recover`; storage `Get`, `List`, `Set`, `Delete`.
-- **Terraform executor** (`data.azurerm_client_config.current`) — secrets `Get`, `List`, `Set`, `Delete`, `Purge`, `Recover`.
+| Principal | Role | Scope |
+|---|---|---|
+| Identity running Terraform (`azurerm_client_config.current`) | Key Vault Secrets Officer | Key Vault |
+| `bluegreen-identity-dev` | Key Vault Secrets User | Key Vault |
+| `bluegreen-identity-dev` | Contributor | SQL Server |
 
-Secrets: `mssql-database-name` and `mssql-server-name`.
+`time_sleep.wait_60_seconds` depends on the Secrets Officer assignment, and every secret depends on the sleep. Terraform therefore waits 60 seconds for the role to take effect before writing secrets.
 
-Outputs: `app_gateway_id` (the whole gateway object), `nsg_ids`, `firewall_id`, `keyvault_name`.
+Secrets:
+
+| Secret | Content |
+|---|---|
+| `mssql-server-name` | SQL Server name |
+| `mssql-database-name` | Database name |
+| `mssql-database-username` | Generated SQL admin login (8 characters, letters and digits) |
+| `mssql-database-password` | Generated SQL admin password (20 characters, at least 3 upper, 1 lower, 2 numeric, 3 special) |
+| `database-url` | Full connection string `Server=<server>.database.windows.net;Database=<db>;User Id=<login>;Password=<password>;` |
+
+The username and password come from `random_password` resources, and the same values are passed to the database module as the server's administrator credentials.
+
+Outputs: `nsg_ids`, `keyvault_name`, `keyvault_id`, `key_vault_uri`, and the generated credential values used by the database module.
 
 ## Database module
 
@@ -218,10 +242,10 @@ Outputs: `app_gateway_id` (the whole gateway object), `nsg_ids`, `firewall_id`, 
 
 | Resource | Configuration |
 |---|---|
-| `azurerm_mssql_server.mssqlsrv` | `bluegreen-mssqlsrv-dev`, version `12.0`, SQL authentication with the admin login and password, `public_network_access_enabled = true`, `SystemAssigned` identity, tagged with environment and project. The `minimum_tls_version` line is commented out. |
-| `azurerm_mssql_database.mssqldb` | `bluegreen-mssqldb-dev`, `S0`, 10 GB, collation `SQL_Latin1_General_CP1_CI_AS`, license `BasePrice`, enclave type `VBS`, `prevent_destroy = false` |
+| `azurerm_mssql_server.mssqlsrv` | `bluegreen-mssqlsrv-dev` in `var.mssql_server_location`, version `12.0`, SQL authentication with the generated credentials, `public_network_access_enabled = false`, `SystemAssigned` identity, tagged with environment and project |
+| `azurerm_mssql_database.mssqldb` | `bluegreen-mssqldb-dev`, `S0`, 10 GB, collation `SQL_Latin1_General_CP1_CI_AS`, license `BasePrice`, enclave type `VBS` |
 
-The `azurerm_mssql_virtual_network_rule` resource is commented out; private connectivity comes from the private endpoint declared in the root module instead.
+The server is reached only through `bluegreen-pe-sql-dev` in the root module.
 
 Outputs: `server_id`, `database_id`, `server_name`, `database_name`.
 
@@ -232,9 +256,9 @@ Outputs: `server_id`, `database_id`, `server_name`, `database_name`.
 | Resource | Configuration |
 |---|---|
 | `azurerm_log_analytics_workspace.log_analytics` | `bluegreen-loganalytics-dev`, `PerGB2018`, 30-day retention |
-| `azurerm_application_insights.app_insights` | `bluegreen-appinsights-dev`, type `web`, linked to the workspace, `internet_ingestion_enabled = false`, `internet_query_enabled = false` |
+| `azurerm_application_insights.app_insights` | `bluegreen-appinsights-dev`, type `web`, workspace-based on the Log Analytics workspace, `internet_ingestion_enabled = false`, `internet_query_enabled = false` |
 
-Outputs: `instrumentation_key`, `app_insights_id`. Neither is consumed by another module — the web app's app settings do not reference Application Insights.
+Outputs: `instrumentation_key`, `app_insights_id`.
 
 ## Naming convention
 
@@ -245,30 +269,31 @@ Outputs: `instrumentation_key`, `app_insights_id`. Neither is consumed by anothe
 | Virtual network | `{project}-vnet-{env}` | `bluegreen-vnet-dev` |
 | Subnet | `{project}-subnet-{tier}-{env}` | `bluegreen-subnet-app-dev` |
 | Public IP | `{project}-pip-{env}` | `bluegreen-pip-dev` |
-| Public IP DNS label | `{project}-dns-{env}-{hex}` | `bluegreen-dns-dev-a1b2c3d4` |
-| Traffic Manager profile | `{project}-traman-{env}` | `bluegreen-traman-dev` |
-| Traffic Manager DNS | `{project}-tm-{env}` | `bluegreen-tm-dev.trafficmanager.net` |
-| Traffic Manager endpoint | `{project}-traman-endpoint-{env}` | `bluegreen-traman-endpoint-dev` |
+| Public IP DNS label | `{project}-dns-{env}-{hex}` | `bluegreen-dns-dev-<hex>` |
 | App Service Plan | `{project}-asp-{env}` | `bluegreen-asp-dev` |
-| Web app | `{project}-webapp-{env}` | `bluegreen-webapp-dev` |
+| Web app (production) | `{project}-webapp-prod-{env}` | `bluegreen-webapp-prod-dev` |
 | Blue slot | `{project}-webapp-staging-{env}` | `bluegreen-webapp-staging-dev` |
-| Green slot | `{project}-webapp-staging2-{env}` | `bluegreen-webapp-staging2-dev` |
 | Application Gateway | `{project}-appgw-{env}` | `bluegreen-appgw-dev` |
 | WAF policy | `{project}-wafpolicy-{env}` | `bluegreen-wafpolicy-dev` |
-| Web / database NSG | `{project}-nsg-{env}` | `bluegreen-nsg-dev` |
+| Web / database NSG | `{project}-nsg-{env}-{tier}` | `bluegreen-nsg-dev-web`, `bluegreen-nsg-dev-data` |
 | App NSG | `{project}-app-nsg-{env}` | `bluegreen-app-nsg-dev` |
-| Key Vault | `{project}-{env}-kvbg` | `bluegreen-dev-kvbg` |
-| MSSQL Server | `{project}-mssqlsrv-{env}` | `bluegreen-mssqlsrv-dev` |
-| MSSQL Database | `{project}-mssqldb-{env}` | `bluegreen-mssqldb-dev` |
-| Private endpoint | `{project}-pe-{target}-{env}` | `bluegreen-pe-sql-dev` |
-| Private DNS link | `{project}-dns-link-{target}-{env}` | `bluegreen-dns-link-sql-dev` |
+| Key Vault | `{project}-{env}-{random}` | `bluegreen-dev-<suffix>` |
+| SQL Server | `{project}-mssqlsrv-{env}` | `bluegreen-mssqlsrv-dev` |
+| SQL database | `{project}-mssqldb-{env}` | `bluegreen-mssqldb-dev` |
+| Private endpoint | `{project}-pe-{target}-{env}` | `bluegreen-pe-keyvault-dev` |
+| Private service connection | `{project}-psc-{target}-{env}` | `bluegreen-psc-sql-dev` |
+| Private DNS zone link | `{project}-dns-link-{target}-{env}` | `bluegreen-dns-link-webapp-dev` |
 | Log Analytics | `{project}-loganalytics-{env}` | `bluegreen-loganalytics-dev` |
 | Application Insights | `{project}-appinsights-{env}` | `bluegreen-appinsights-dev` |
 
+## Providers
+
+| Provider | Version | Used for |
+|---|---|---|
+| `hashicorp/azurerm` | `5.16.0` | All Azure resources. Features: `key_vault.purge_soft_delete_on_destroy = true`, `resource_group.prevent_deletion_if_contains_resources = true` |
+| `hashicorp/random` | `3.5.1` | Public IP DNS label, Key Vault name suffix, SQL admin credentials |
+| `hashicorp/time` | `0.10.0` | 60-second wait for the Key Vault role assignment |
+
 ## State
 
-[env/dev/backend.tf](env/dev/backend.tf) stores state in the `tfstate` container of storage account `myprojectstatedevbg` in resource group `myprojectdev-bg-rg`, under the key `terraform.tfstate`. That account is created by [backend/main.tf](backend/main.tf) from `project_name = "myproject"` and `environment = "dev"` defaults: Standard LRS, TLS 1.2 minimum, HTTPS-only, blob versioning on, 30-day delete retention, private container access.
-
-## Environments
-
-Only `env/dev` is populated. `env/stage` and `env/prod` contain the same six filenames created by [create_structure.sh](create_structure.sh), all zero bytes.
+[env/dev/backend.tf](env/dev/backend.tf) stores state in the `tfstate` container of storage account `myprojectstatedevbg` in resource group `myprojectdev-bg-rg`, under the key `terraform.tfstate`. [backend/main.tf](backend/main.tf) creates that account: Standard LRS, TLS 1.2 minimum, HTTPS-only, blob versioning on, 30-day delete retention, private container access.
