@@ -1,211 +1,247 @@
 # Traffic Flow
 
-How a request reaches the application, how the application reaches the database, and what changes when the slots swap. All values come from the `dev` configuration (`project_name = "bluegreen"`, `environment = "dev"`).
+This document covers how a request reaches the application, how the application gets its secrets and reaches the database, and what changes when the slots swap. All values come from the `dev` configuration (`project_name = "bluegreen"`, `environment = "dev"`).
 
-## Two ingress paths
+## Ingress
 
-The deployment exposes two independent front doors. They resolve to different targets.
+All user traffic enters through one front door: the Application Gateway behind the static public IP.
 
 ```
-                        ┌──────────────────────────────┐
-                        │           Client             │
-                        └───────────┬──────────────────┘
-                                    │
-          ┌─────────────────────────┴─────────────────────────┐
-          │                                                   │
-   Path A: Traffic Manager                          Path B: Public IP
-   bluegreen-tm-dev.trafficmanager.net              bluegreen-dns-dev-<hex>
-          │                                            .westeurope.cloudapp.azure.com
-          │  CNAME, TTL 100 s                                 │
-          │  Priority routing, one endpoint                   │
-          │  Monitor: HTTPS:443 GET /                         │
-          ▼                                                   ▼
-   Blue slot                                        Application Gateway
-   bluegreen-webapp-staging-dev                     bluegreen-appgw-dev
-   .azurewebsites.net                               listener HTTP:80
-                                                            │
-                                                    WAF policy (Prevention)
-                                                            │
-                                                    backend pool:
-                                                    bluegreen-webapp-dev
-                                                    .azurewebsites.net
-                                                    over HTTP:80
-                                                            ▼
-                                                    Production web app
+                ┌──────────────────────────────┐
+                │            Client            │
+                └──────────────┬───────────────┘
+                               │
+         http://bluegreen-dns-dev-<hex>.<region>.cloudapp.azure.com
+                               │
+                ┌──────────────▼───────────────┐
+                │  Static public IP            │
+                │  bluegreen-pip-dev           │
+                └──────────────┬───────────────┘
+                               │
+                ┌──────────────▼───────────────┐
+                │  Application Gateway WAF_v2  │
+                │  bluegreen-appgw-dev         │
+                │  WAF policy (Prevention)     │
+                └──────────────┬───────────────┘
+                               │  HTTP:80, Host = production hostname
+                ┌──────────────▼───────────────┐
+                │  Private endpoint            │
+                │  bluegreen-pe-webapp-dev     │
+                │  (web subnet)                │
+                └──────────────┬───────────────┘
+                               │
+                ┌──────────────▼───────────────┐
+                │  bluegreen-webapp-prod-dev   │
+                │  production slot             │
+                └──────────────────────────────┘
 ```
-
-**Path A — Traffic Manager.** The profile `bluegreen-traman-dev` publishes `bluegreen-tm-dev.trafficmanager.net` with a 100-second TTL and priority routing. Its one Azure endpoint, priority 1, has `target_resource_id` set to the **blue slot**, so DNS answers point clients at `bluegreen-webapp-staging-dev.azurewebsites.net`. Health is probed with `HTTPS GET /` on port 443 every 30 seconds, timing out at 10 seconds, tolerating 3 consecutive failures before the endpoint is marked degraded. With a single endpoint there is nowhere to fail over to; a degraded endpoint simply stops being advertised.
-
-**Path B — Application Gateway.** The static public IP is the gateway's frontend. The listener accepts plain HTTP on port 80, the WAF policy inspects the request, and the routing rule (`Basic`, priority 9) forwards it to the backend pool over HTTP on port 80. The backend pool is a single FQDN — `module.compute.fqdn`, the production app's `default_hostname` — so this path always lands on whatever code is currently in the production slot, regardless of which slot Terraform marks active.
 
 ## Request path through the Application Gateway
 
 ```
-1. Client → http://bluegreen-dns-dev-<hex>.westeurope.cloudapp.azure.com/
+1. Client → http://bluegreen-dns-dev-<hex>.<region>.cloudapp.azure.com/
               │
-2. Public IP (static) → frontend IP configuration "appgw-frontend-ip"
+2. Static public IP → frontend IP configuration "appgw-frontend-ip"
               │
 3. Listener "appgw-http-listener", HTTP, port 80
               │
 4. WAF policy bluegreen-wafpolicy-dev, Prevention mode
-     • Custom Rule1 (prio 1) — Block if source IP ∈ 192.168.1.0/24, 10.0.0.0/24
-     • Custom Rule2 (prio 2) — Block if source IP ∈ 192.168.1.0/24
-                               AND User-Agent contains "Windows"
-     • OWASP 3.2 managed rules
-         – 920300 → Log
-         – 920440 → Block
-     • Exclusions: header x-company-secret-header, cookie *too-tasty
-     • Request body inspected, 128 KB max body, 100 MB max upload
+     • Custom Rule1 (priority 1): block source IPs in 192.168.1.0/24, 10.0.0.0/24
+     • Custom Rule2 (priority 2): block source IPs in 192.168.1.0/24
+                                  when the User-Agent contains "Windows"
+     • OWASP 3.2 managed rules (920300 → Log, 920440 → Block)
+     • Exclusions: header x-company-secret-header, cookies ending in too-tasty
+     • Request body inspected: 128 KB max body, 100 MB max upload
               │
 5. Routing rule "appgw-routing-rule" (Basic, priority 9)
               │
-6. Gateway instances in subnet bluegreen-subnet-appgw-dev (10.0.4.0/24),
-   autoscaled between 2 and 5
+6. Gateway instances in bluegreen-subnet-appgw-dev (10.0.4.0/24),
+   autoscaling from 1 to 5
               │
 7. Backend HTTP settings "appgw-backend-http-settings"
-     HTTP:80, cookie affinity disabled, host name not taken from backend address
+     HTTP:80, cookie affinity disabled,
+     Host header = backend address (the production hostname)
               │
-8. Health probe "appgw-health-probe" gates the pool
-     HTTP GET / with Host: localhost, every 30 s, 30 s timeout, 3 failures
+8. Health probe "appgw-health-probe" keeps only healthy backends in rotation
+     HTTP GET /health, host from the backend HTTP settings,
+     every 30 s, 30 s timeout, unhealthy after 3 failures
               │
 9. Backend pool "appgw-backend-pool"
-     bluegreen-webapp-dev.azurewebsites.net
+     bluegreen-webapp-prod-dev.azurewebsites.net
               │
-10. App Service front end → container listening on port 3000 (WEBSITES_PORT)
+10. DNS inside the VNet: privatelink.azurewebsites.net
+    → private endpoint address in the web subnet (10.0.1.0/24)
+              │
+11. Production web app → Node process listening on port 3000 (WEBSITES_PORT)
 ```
 
-## NSG traversal
+The probe and the forwarded requests both carry the app's own hostname, which App Service uses to route the request to the right site.
 
-Three NSGs sit on the subnets. The Application Gateway's own subnet (`appgw`, 10.0.4.0/24) has no NSG associated, so gateway traffic is unfiltered at that hop.
+## Network security groups
 
-| Hop | Subnet | NSG | Effective rules |
-|---|---|---|---|
-| Private endpoint for the web app | `web` 10.0.1.0/24 | `bluegreen-nsg-dev` | Inbound TCP/443 from any; inbound TCP/65200-65535 from `GatewayManager` |
-| App Service VNet integration | `app` 10.0.2.0/24 | `bluegreen-app-nsg-dev` | Inbound TCP/443 from any; outbound TCP/443 to any |
-| Private endpoint for SQL | `database` 10.0.3.0/24 | `bluegreen-nsg-dev` | Inbound TCP/1433 from 10.0.2.0/24 only |
+| Subnet | NSG | Rules |
+|---|---|---|
+| `web` 10.0.1.0/24 | `bluegreen-nsg-dev-web` | Inbound TCP/443 from any. Inbound TCP/65200–65535 from `GatewayManager` |
+| `app` 10.0.2.0/24 | `bluegreen-app-nsg-dev` | Inbound TCP/443 from any. Outbound TCP/443 to any |
+| `database` 10.0.3.0/24 | `bluegreen-nsg-dev-data` | Inbound TCP/1433 from the `app` subnet (10.0.2.0/24) |
 
-Everything not matched by these rules falls through to the Azure default rules, which permit intra-VNet traffic and general outbound access.
+## Application to Key Vault (secret resolution)
+
+`DATABASE_URL` is stored in the app settings as a Key Vault reference, not as a connection string. App Service resolves it before the app starts.
+
+```
+Production app / blue slot
+  DATABASE_URL = @Microsoft.KeyVault(SecretUri=<vault-uri>secrets/database-url)
+              │
+  App Service authenticates as key_vault_reference_identity_id
+  → bluegreen-identity-dev (user-assigned)
+              │
+  vnet_route_all_enabled → the request leaves through the app subnet
+              │
+  DNS: privatelink.vaultcore.azure.net (linked to the VNet)
+  → private endpoint bluegreen-pe-keyvault-dev in the database subnet
+              │
+  Key Vault RBAC: Key Vault Secrets User on the vault → read allowed
+              │
+  The secret value is injected into the process as DATABASE_URL
+```
 
 ## Application to database
 
 ```
-Production app / blue slot / green slot
-  (all three swift-integrated into bluegreen-subnet-app-dev, 10.0.2.0/24)
-  vnet_route_all_enabled = 1 → all outbound traffic goes through the VNet
+Production app / blue slot
+  (both integrated into bluegreen-subnet-app-dev, 10.0.2.0/24)
+  vnet_route_all_enabled → all outbound traffic goes through the VNet
               │
-  app/db.js parses DATABASE_URL:
-    Server=bluegreen-mssqlsrv-dev.database.windows.net
-    Database=bluegreen-mssqldb-dev
-    User Id / Password from the tfvars admin credentials
-    encrypt: true, trustServerCertificate: false
+  app/db.js parses DATABASE_URL into server, database, user, password
+  encrypt: true, trustServerCertificate: false
               │
   DNS lookup for bluegreen-mssqlsrv-dev.database.windows.net
               │
-  privatelink.database.windows.net zone is linked to the VNet
-  → resolves to the private endpoint address in 10.0.3.0/24
+  privatelink.database.windows.net (linked to the VNet)
+  → private endpoint address in 10.0.3.0/24
               │
-  Outbound TCP/1433 leaves the app subnet
+  TCP/1433 from the app subnet
               │
-  Database NSG: Allow-https-Inbound-data admits TCP/1433 from 10.0.2.0/24
+  bluegreen-nsg-dev-data: Allow-https-Inbound-data admits TCP/1433 from 10.0.2.0/24
               │
   Private endpoint bluegreen-pe-sql-dev (sub-resource sqlServer)
               │
-  bluegreen-mssqlsrv-dev → bluegreen-mssqldb-dev (S0, 10 GB)
+  bluegreen-mssqlsrv-dev (public network access disabled)
+  → bluegreen-mssqldb-dev (S0, 10 GB)
 ```
 
-The `app` subnet also carries service endpoints for `Microsoft.Sql` and `Microsoft.KeyVault`, giving a second route to those services over the Azure backbone. The SQL Server keeps `public_network_access_enabled = true`, so its public endpoint stays reachable alongside the private one.
+[app/db.js](app/db.js) keeps one `mssql` connection pool per instance: up to 10 connections and a 30-second idle timeout, created on first use and reused afterwards.
 
-Connection pooling is handled in [app/db.js](app/db.js): a single `mssql` pool per instance, max 10 connections, 30-second idle timeout, created lazily on first request and reused afterwards.
+## Terraform to Key Vault
+
+When Terraform writes the secrets, it reaches the vault's public endpoint from the operator's machine:
+
+```
+Machine running Terraform (public IP = var.ip)
+              │
+  Key Vault firewall: default Deny, ip_rules = [var.ip], bypass AzureServices
+              │
+  RBAC: Key Vault Secrets Officer for the Terraform identity
+  (time_sleep waits 60 s after the role assignment)
+              │
+  Writes mssql-server-name, mssql-database-name,
+         mssql-database-username, mssql-database-password, database-url
+```
 
 ## Application routes
 
 | Request | Handler | Database interaction |
 |---|---|---|
-| `GET /` | [app/server.js](app/server.js) | `SELECT 1 AS connected`; renders `index.ejs` with `Connected` or `Disconnected` |
-| `GET /health` | [app/server.js](app/server.js) | `SELECT 1`; `200` healthy or `503` unhealthy |
+| `GET /` | [app/server.js](app/server.js) | `SELECT 1 AS connected`. Renders `index.ejs` with `Connected` or `Disconnected` |
+| `GET /health` | [app/server.js](app/server.js) | `SELECT 1`. Returns `200` healthy or `503` unhealthy |
 | `GET /api/items` | [app/routes/items.js](app/routes/items.js) | `SELECT * FROM items ORDER BY created_at DESC` |
 | `GET /api/items/:id` | [app/routes/items.js](app/routes/items.js) | Parameterised `SELECT` by id |
 | `POST /api/items` | [app/routes/items.js](app/routes/items.js) | `INSERT … OUTPUT INSERTED.*` |
-| `PUT /api/items/:id` | [app/routes/items.js](app/routes/items.js) | `UPDATE` then re-`SELECT` |
+| `PUT /api/items/:id` | [app/routes/items.js](app/routes/items.js) | `UPDATE`, then `SELECT` the updated row |
 | `DELETE /api/items/:id` | [app/routes/items.js](app/routes/items.js) | `DELETE` by id |
 
-Both health surfaces — the Traffic Manager monitor and the Application Gateway probe — request `/`, not `/health`, so a running app returns 200 even while the database is down.
+On startup the app runs `CREATE TABLE items` guarded by an `IF NOT EXISTS` check.
 
-On startup the app issues a `CREATE TABLE items` guarded by an `IF NOT EXISTS` check. If the database is unreachable the error is logged and the server still starts.
+## Health checks
 
-## Managed identity path
+Two health checks use the app's `/health` endpoint, which also tests the database connection:
+
+| Check | Configured in | Behaviour |
+|---|---|---|
+| App Service health check | `site_config.health_check_path = "/health"` on production and the blue slot | App Service pings each instance and replaces an instance that stays unhealthy for 10 minutes |
+| Application Gateway probe | `appgw-health-probe` | Every 30 s. The backend is taken out of rotation after 3 failures |
+
+## Managed identity
 
 ```
 bluegreen-identity-dev (user-assigned)
   │
-  ├─ attached to bluegreen-webapp-dev as its identity
-  │    and set as key_vault_reference_identity_id
+  ├─ identity of bluegreen-webapp-prod-dev and its blue slot,
+  │    and their key_vault_reference_identity_id
   │
-  ├─ attached to bluegreen-appgw-dev
+  ├─ identity of bluegreen-appgw-dev
   │
-  ├─ Key Vault access policy on bluegreen-dev-kvbg
-  │    secrets: Get, List, Set, Delete, Purge, Recover
-  │    keys: Get, List
-  │    → mssql-server-name, mssql-database-name
+  ├─ Key Vault Secrets User   scope: Key Vault
+  │    → reads database-url at runtime
   │
-  └─ role assignments, both scoped to the SQL Server resource ID
-       Contributor
-       Key Vault Secrets User
+  └─ Contributor              scope: SQL Server
 ```
-
-The application does not read the Key Vault secrets at runtime — its credentials arrive through the `DATABASE_URL` app setting, which Terraform interpolates literally from the `administrator_login` and `administrator_password` variables.
 
 ## Slot swap
 
-Three sites share the plan `bluegreen-asp-dev`, each with its own hostname:
+The production app and its blue slot share the plan `bluegreen-asp-dev`, and each has its own hostname:
 
 | Site | Hostname |
 |---|---|
-| Production | `bluegreen-webapp-dev.azurewebsites.net` |
-| Blue (`staging`) | `bluegreen-webapp-staging-dev.azurewebsites.net` |
-| Green (`staging2`) | `bluegreen-webapp-staging2-dev.azurewebsites.net` |
+| Production | `bluegreen-webapp-prod-dev.azurewebsites.net` |
+| Blue slot | `bluegreen-webapp-prod-dev-bluegreen-webapp-staging-dev.azurewebsites.net` |
 
 ```
 Before the swap
-   Production  ── v1.0 ──►  App Gateway backend pool points here
-   Blue        ── v2.0      Traffic Manager endpoint points here
-   Green       ── idle
+   Production  ── v1.0  ◄── Application Gateway backend pool
+   Blue        ── v2.0      new release, checked on the slot hostname
 
 Swap blue ⇄ production
-   Production  ── v2.0      App Gateway now serves v2.0
-   Blue        ── v1.0      previous build, ready to swap back
-   Green       ── idle
+   Production  ── v2.0  ◄── Application Gateway now serves v2.0
+   Blue        ── v1.0      previous release, ready to swap back
 
-Roll back — swap again
+Roll back: swap again
    Production  ── v1.0
    Blue        ── v2.0
 ```
 
-A swap exchanges the running workers behind the two hostnames. Neither hostname changes, so neither the Application Gateway backend pool nor the Traffic Manager endpoint needs updating — the gateway keeps pointing at the production hostname and picks up the new code, and the Traffic Manager endpoint keeps pointing at the blue slot and picks up the swapped-out code.
+A swap exchanges the code and settings behind the two hostnames. The hostnames don't change, so the Application Gateway backend pool doesn't need updating: it keeps pointing at the production hostname and serves whatever is in production.
 
-`azurerm_web_app_active_slot.acive_slot` in [modules/compute/main.tf](modules/compute/main.tf#L94-L96) declares the swap in Terraform. Changing its `slot_id` to `azurerm_linux_web_app_slot.green.id` and applying performs the swap through the provider. The equivalent out-of-band operation:
+What moves and what stays:
+
+| Setting | On swap |
+|---|---|
+| `SLOT_NAME` | Stays with the slot (sticky). Production is always `prod`, the slot is always `blue` |
+| `DATABASE_URL`, `WEBSITES_PORT`, `SCM_DO_BUILD_DURING_DEPLOYMENT`, `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | Move with the code. Both sites have the same values, so both use `bluegreen-mssqldb-dev` |
+
+Swap command:
 
 ```bash
 az webapp deployment slot swap \
   --resource-group bluegreen-rg-dev \
-  --name bluegreen-webapp-dev \
-  --slot staging \
+  --name bluegreen-webapp-prod-dev \
+  --slot bluegreen-webapp-staging-dev \
   --target-slot production
 ```
-
-Neither slot declares `app_settings` of its own, so all settings — including `DATABASE_URL` — travel with the swap and every site talks to the same `bluegreen-mssqldb-dev` database. There are no sticky settings and no slot-specific connection strings.
 
 ## Deployment traffic
 
 ```
 Local machine / CI
-      │  az webapp deploy --src-path app.zip --type zip --slot staging
+      │  az webapp deploy --src-path app.zip --type zip
+      │    --slot bluegreen-webapp-staging-dev
       ▼
-Kudu / SCM endpoint for bluegreen-webapp-dev
+Kudu / SCM endpoint of the blue slot
       │  SCM_DO_BUILD_DURING_DEPLOYMENT=true → Oryx runs npm install
       ▼
-Blue slot worker restarts, listening on port 3000
-      │  validate against bluegreen-webapp-staging-dev.azurewebsites.net
+Blue slot restarts, resolves DATABASE_URL from Key Vault, listens on port 3000
+      │  check https://<blue slot hostname>/health
       ▼
 Swap into production
 ```
